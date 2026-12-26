@@ -1,36 +1,49 @@
-cd /home/piess/PieSS/2025/v2
-source venv/bin/activate
+#!/usr/bin/env python3
+"""check_passes.py
+Lists every ISS pass in the next 48 hours and says whether it can be seen.
+Uses exactly the same calculation as iss_tracker.py. Needs no hardware.
 
-# Create a quick debug script
-cat > check_passes.py << 'EOF'
-from skyfield.api import Topos, load
-from datetime import datetime, timedelta
+Usage:
+  python3 check_passes.py                    # detect location automatically
+  python3 check_passes.py 43.26 -79.87       # use this latitude and longitude
+"""
 
-ts = load.timescale()
-satellites = load.tle_file('stations.tle')
-iss = satellites[0]
+import sys
+from datetime import datetime, timezone
 
-# Your location
-observer = Topos(43.2596, -79.7925, elevation_m=0)
+import iss_passes as ip
 
-# Next 48 hours
-t0 = ts.now()
-t1 = ts.from_datetime(t0.utc_datetime() + timedelta(hours=48))
+HOURS = 48
 
-times, events = iss.find_events(observer, t0, t1, altitude_degrees=15.0)
 
-print("All ISS passes in next 48 hours (min 15° elevation):")
-for i in range(0, len(times), 3):
-    if i+2 < len(times):
-        rise = times[i]
-        peak = times[i+1]
-        setting = times[i+2]
-        
-        # Get max elevation
-        difference = iss - observer
-        alt, az, dist = difference.at(peak).altaz()
-        
-        print(f"Rise: {rise.utc_datetime()} UTC | Peak: {peak.utc_datetime()} UTC (alt: {alt.degrees:.1f}°) | Set: {setting.utc_datetime()} UTC")
-EOF
+def main():
+    if len(sys.argv) == 3:
+        latitude, longitude = float(sys.argv[1]), float(sys.argv[2])
+    elif len(sys.argv) == 1:
+        latitude, longitude, _ = ip.get_location()
+    else:
+        sys.exit(__doc__)
 
-python3 check_passes.py
+    ts = ip.load.timescale()
+    eph = ip.load_ephemeris()
+    iss = ip.get_iss(ts)
+    observer = ip.make_observer(latitude, longitude)
+    now = datetime.now(timezone.utc)
+
+    print(f"\nISS passes in the next {HOURS} hours "
+          f"(above {ip.MIN_ELEVATION:.0f} degrees):\n")
+    total = seen = 0
+    for rise, _, visible in ip.find_passes(iss, observer, ts, eph, now, HOURS):
+        total += 1
+        if visible:
+            seen += 1
+            print(f"  VISIBLE      {ip.describe(visible)}")
+        else:
+            local = rise.utc_datetime().astimezone()
+            print(f"  not visible  {local.strftime('%Y-%m-%d %H:%M:%S %Z')} "
+                  "(daylight, or ISS in Earth's shadow)")
+    print(f"\n{seen} of {total} passes can be seen.")
+
+
+if __name__ == "__main__":
+    main()

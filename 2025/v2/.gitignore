@@ -1,3 +1,7 @@
 de421.bsp
 stations.tle
+stations.tle.tmp
+last_location.json
+venv/
+__pycache__/
 v2.zip

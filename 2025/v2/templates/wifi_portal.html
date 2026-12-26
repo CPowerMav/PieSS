@@ -19,7 +19,7 @@
 </head>
 <body>
   <header>
-    <img src="logo.png" alt="PieSS">
+    <img src="/logo.png" alt="PieSS">
     <div>
       <h2 style="margin:0;">Connect PieSS to Wi-Fi</h2>
       <div class="muted">Select your network and enter the password.</div>
@@ -28,7 +28,7 @@
 
   <div class="box">
     <p class="muted" style="margin-top:0;">
-      Press "Refresh list" to scan for nearby networks. The WiFi will restart - please wait 10 seconds, reconnect, and reload this page.
+      Press "Refresh list" to scan for nearby networks. The WiFi will restart - please wait 15 seconds, reconnect, and reload this page.
     </p>
 
     <div id="status-message"></div>
@@ -79,7 +79,7 @@
         <div class="info">
           <b>⏳ Starting scan...</b><br>
           The WiFi access point will restart. Please:<br>
-          1. Wait 10 seconds<br>
+          1. Wait 15 seconds<br>
           2. Reconnect to "PieSS-Setup"<br>
           3. Reload this page to see results
         </div>
@@ -93,7 +93,7 @@
           statusDiv.innerHTML = `
             <div class="info">
               <b>✓ Scan started!</b><br>
-              Please wait 10 seconds, reconnect to PieSS-Setup, then reload this page.
+              Please wait 15 seconds, reconnect to PieSS-Setup, then reload this page.
             </div>
           `;
         } else {
@@ -109,7 +109,7 @@
           <div class="info">
             <b>✓ Scan in progress!</b><br>
             Connection dropped (this is normal).<br>
-            Please reconnect to PieSS-Setup and reload this page in 10 seconds.
+            Please reconnect to PieSS-Setup and reload this page in 15 seconds.
           </div>
         `;
       }

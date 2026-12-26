@@ -1,13 +1,15 @@
+# Started by boot_decider.service - do not enable this one directly
 [Unit]
 Description=PieSS WiFi Configuration Portal
-After=network.target
-# Don't use Requires - we need to be able to stop/start hostapd/dnsmasq independently
+# hostapd/dnsmasq are not required here: the portal stops and starts them itself
+After=network.target pigpiod.service
+Wants=pigpiod.service
 
 [Service]
 Type=simple
 User=piess
 WorkingDirectory=/home/piess/PieSS/2025/v2
-ExecStart=/home/piess/PieSS/2025/v2/venv/bin/python3 /home/piess/PieSS/2025/v2/wifi_portal.py
+ExecStart=/home/piess/PieSS/2025/v2/venv/bin/python3 -u /home/piess/PieSS/2025/v2/wifi_portal.py
 Restart=on-failure
 RestartSec=5
 StandardOutput=append:/var/log/piess-portal.log

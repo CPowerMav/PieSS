@@ -3,7 +3,7 @@
 # PieSS Installation Script
 # Automated installation and configuration for Raspberry Pi
 #
-# Usage: sudo ./install_piess.sh
+# Usage: sudo ./piess_installer.sh
 #
 
 set -e  # Exit on error
@@ -20,6 +20,7 @@ PIESS_USER="piess"
 PIESS_DIR="/home/${PIESS_USER}/PieSS/2025/v2"
 AP_SSID="PieSS-Setup"
 AP_PASSWORD="christmas"
+PIGPIO_VERSION="v79"
 
 # Helper functions
 print_header() {
@@ -50,13 +51,6 @@ if [[ $EUID -ne 0 ]]; then
    exit 1
 fi
 
-# Get the actual user who called sudo
-if [ -n "$SUDO_USER" ]; then
-    ACTUAL_USER=$SUDO_USER
-else
-    ACTUAL_USER=$(whoami)
-fi
-
 print_header "PieSS Installation Script"
 echo "This script will install and configure PieSS on your Raspberry Pi."
 echo "Installation directory: ${PIESS_DIR}"
@@ -69,30 +63,13 @@ if [[ ! $REPLY =~ ^[Yy]$ ]]; then
     exit 0
 fi
 
-# Step 1: System Update
-print_header "Step 1: Updating System Packages"
-apt update
-apt upgrade -y
-print_success "System packages updated"
-
-# Step 2: Install Dependencies
-print_header "Step 2: Installing Dependencies"
-apt install -y \
-    python3-pip \
-    python3-venv \
-    python3-dev \
-    pigpio \
-    hostapd \
-    dnsmasq \
-    git \
-    nano \
-    curl \
-    net-tools
-
-print_success "Dependencies installed"
-
-# Step 3: Verify project structure
-print_header "Step 3: Verifying Project Structure"
+# Step 1: Check everything is in place before changing the system
+print_header "Step 1: Checking Project Files"
+if ! id "${PIESS_USER}" &>/dev/null; then
+    print_error "User '${PIESS_USER}' does not exist."
+    print_info "Set the username to '${PIESS_USER}' in Raspberry Pi Imager."
+    exit 1
+fi
 if [ ! -d "${PIESS_DIR}" ]; then
     print_error "Directory ${PIESS_DIR} not found!"
     print_info "Please clone the PieSS repository first:"
@@ -100,14 +77,17 @@ if [ ! -d "${PIESS_DIR}" ]; then
     exit 1
 fi
 
-# Check for required files
 REQUIRED_FILES=(
     "iss_tracker.py"
+    "iss_passes.py"
     "wifi_portal.py"
     "boot_decider.sh"
     "hardware_test.py"
+    "check_passes.py"
+    "requirements.txt"
     "conf/hostapd.conf"
     "conf/dnsmasq.conf"
+    "conf/sudoers_config.sh"
     "services/boot_decider.service"
     "services/iss_tracker.service"
     "services/wifi_portal.service"
@@ -117,29 +97,61 @@ REQUIRED_FILES=(
     "templates/logo.png"
 )
 
-cd ${PIESS_DIR}
+cd "${PIESS_DIR}"
 ALL_FILES_FOUND=true
 for file in "${REQUIRED_FILES[@]}"; do
-    if [ ! -f "$file" ]; then
-        print_error "Required file missing: $file"
+    if [ ! -s "$file" ]; then
+        print_error "Required file missing or empty: $file"
         ALL_FILES_FOUND=false
     fi
 done
-
 if [ "$ALL_FILES_FOUND" = false ]; then
     print_error "Some required files are missing. Please ensure repository is complete."
     exit 1
 fi
+chown -R "${PIESS_USER}:${PIESS_USER}" "/home/${PIESS_USER}/PieSS"
+print_success "Project files verified"
 
-print_success "Project structure verified"
+# Step 2: System Update
+print_header "Step 2: Updating System Packages"
+apt-get update
+apt-get upgrade -y
+print_success "System packages updated"
 
-# Step 4: Create user if doesn't exist
-print_header "Step 4: Setting Up User Account"
-if id "${PIESS_USER}" &>/dev/null; then
-    print_info "User ${PIESS_USER} already exists"
+# Step 3: Install Dependencies
+print_header "Step 3: Installing Dependencies"
+apt-get install -y \
+    python3-pip \
+    python3-venv \
+    python3-dev \
+    build-essential \
+    network-manager \
+    iproute2 \
+    hostapd \
+    dnsmasq \
+    git \
+    nano \
+    curl
+print_success "Dependencies installed"
+
+# Step 4: Install pigpiod
+print_header "Step 4: Installing pigpiod"
+if command -v pigpiod >/dev/null; then
+    print_info "pigpiod is already installed"
+elif apt-get install -y pigpio && command -v pigpiod >/dev/null; then
+    print_success "pigpiod installed from the package manager"
 else
-    useradd -m -s /bin/bash ${PIESS_USER}
-    print_success "User ${PIESS_USER} created"
+    # Raspberry Pi OS Trixie has no pigpio package, so build it
+    print_info "No pigpio package for this OS, building ${PIGPIO_VERSION} from source..."
+    BUILD_DIR=$(mktemp -d)
+    git clone --quiet --depth 1 -c advice.detachedHead=false \
+        --branch "${PIGPIO_VERSION}" https://github.com/joan2937/pigpio.git "${BUILD_DIR}"
+    make -C "${BUILD_DIR}" pigpiod pigs
+    install -m 0755 "${BUILD_DIR}/libpigpio.so.1" /usr/local/lib/
+    install -m 0755 "${BUILD_DIR}/pigpiod" "${BUILD_DIR}/pigs" /usr/local/bin/
+    ldconfig
+    rm -rf "${BUILD_DIR}"
+    print_success "pigpiod built and installed"
 fi
 
 # Step 5: Create Python Virtual Environment
@@ -154,61 +166,45 @@ fi
 
 # Install Python packages
 print_info "Installing Python packages..."
-sudo -u ${PIESS_USER} bash -c "source venv/bin/activate && pip install --upgrade pip"
-sudo -u ${PIESS_USER} bash -c "source venv/bin/activate && pip install flask==3.0.0 skyfield==1.48 requests==2.31.0 pigpio==1.78 gpiozero==2.0.1"
+sudo -u ${PIESS_USER} venv/bin/pip install --upgrade pip
+sudo -u ${PIESS_USER} venv/bin/pip install -r requirements.txt
 print_success "Python packages installed"
-
-# Create requirements.txt
-cat > requirements.txt << 'EOF'
-flask==3.0.0
-skyfield==1.48
-requests==2.31.0
-pigpio==1.78
-gpiozero==2.0.1
-EOF
-chown ${PIESS_USER}:${PIESS_USER} requirements.txt
 
 # Step 6: Configure pigpiod
 print_header "Step 6: Configuring pigpiod Service"
-cp ${PIESS_DIR}/services/pigpiod.service /etc/systemd/system/pigpiod.service
+# Use wherever pigpiod really is: /usr/bin (package) or /usr/local/bin (built)
+sed "s|^ExecStart=.*|ExecStart=$(command -v pigpiod) -l|" \
+    services/pigpiod.service > /etc/systemd/system/pigpiod.service
+systemctl daemon-reload
 systemctl enable pigpiod
-systemctl start pigpiod
+systemctl restart pigpiod
 print_success "pigpiod configured and started"
 
 # Step 7: Configure hostapd
 print_header "Step 7: Configuring WiFi Access Point"
-cp ${PIESS_DIR}/conf/hostapd.conf /etc/hostapd/hostapd.conf
+if [ ${#AP_PASSWORD} -lt 8 ] || [ ${#AP_PASSWORD} -gt 63 ]; then
+    print_error "AP_PASSWORD must be 8 to 63 characters long"
+    exit 1
+fi
+mkdir -p /etc/hostapd
+{
+    grep -vE '^(ssid|wpa_passphrase)=' conf/hostapd.conf
+    printf 'ssid=%s\nwpa_passphrase=%s\n' "${AP_SSID}" "${AP_PASSWORD}"
+} > /etc/hostapd/hostapd.conf
 chmod 600 /etc/hostapd/hostapd.conf
-
-# Update SSID and password if needed
-sed -i "s/^ssid=.*/ssid=${AP_SSID}/" /etc/hostapd/hostapd.conf
-sed -i "s/^wpa_passphrase=.*/wpa_passphrase=${AP_PASSWORD}/" /etc/hostapd/hostapd.conf
-
+# Debian masks hostapd when it is first installed
+systemctl unmask hostapd
 print_success "hostapd configured (SSID: ${AP_SSID}, Password: ${AP_PASSWORD})"
 
 # Step 8: Configure dnsmasq
 print_header "Step 8: Configuring DHCP Server"
-cp ${PIESS_DIR}/conf/dnsmasq.conf /etc/dnsmasq.conf
+cp conf/dnsmasq.conf /etc/dnsmasq.conf
 print_success "dnsmasq configured"
 
 # Step 9: Configure sudo permissions
 print_header "Step 9: Configuring Sudo Permissions"
-cat > /etc/sudoers.d/piess-sudoers << EOF
-# Sudoers configuration for PieSS user
-piess ALL=(ALL) NOPASSWD: /usr/bin/systemctl start hostapd
-piess ALL=(ALL) NOPASSWD: /usr/bin/systemctl stop hostapd
-piess ALL=(ALL) NOPASSWD: /usr/bin/systemctl restart hostapd
-piess ALL=(ALL) NOPASSWD: /usr/bin/systemctl start dnsmasq
-piess ALL=(ALL) NOPASSWD: /usr/bin/systemctl stop dnsmasq
-piess ALL=(ALL) NOPASSWD: /usr/bin/systemctl restart dnsmasq
-piess ALL=(ALL) NOPASSWD: /usr/bin/nmcli
-piess ALL=(ALL) NOPASSWD: /usr/sbin/ip
-piess ALL=(ALL) NOPASSWD: /usr/bin/kill
-piess ALL=(ALL) NOPASSWD: /bin/sh
-piess ALL=(ALL) NOPASSWD: /bin/rm
-EOF
-
-chmod 0440 /etc/sudoers.d/piess-sudoers
+visudo -cf conf/sudoers_config.sh  # Stops here if the rules are not valid
+install -m 0440 -o root -g root conf/sudoers_config.sh /etc/sudoers.d/piess-sudoers
 print_success "Sudo permissions configured"
 
 # Step 10: Install systemd services
@@ -227,24 +223,18 @@ touch /var/log/piess-portal.log
 chown ${PIESS_USER}:${PIESS_USER} /var/log/piess-portal.log
 print_success "Log files created"
 
-# Step 12: Make scripts executable
-print_header "Step 12: Setting File Permissions"
-chmod +x ${PIESS_DIR}/boot_decider.sh
-chmod +x ${PIESS_DIR}/iss_tracker.py
-chmod +x ${PIESS_DIR}/wifi_portal.py
-chmod +x ${PIESS_DIR}/hardware_test.py
-chmod +x ${PIESS_DIR}/check_passes.py
+# Step 12: File ownership
+print_header "Step 12: Setting File Ownership"
 chown -R ${PIESS_USER}:${PIESS_USER} /home/${PIESS_USER}/PieSS
-print_success "File permissions set"
+print_success "File ownership set"
 
 # Step 13: Enable services
 print_header "Step 13: Enabling System Services"
 systemctl daemon-reload
 systemctl enable boot_decider.service
-systemctl enable iss_tracker.service
-systemctl disable hostapd
-systemctl disable dnsmasq
-systemctl disable wifi_portal
+# boot_decider starts these when they are needed
+systemctl disable --now hostapd dnsmasq wifi_portal
+systemctl disable iss_tracker
 print_success "Services enabled"
 
 # Step 14: Configure boot to CLI
@@ -262,30 +252,11 @@ else
     print_warning "pigpiod is not running"
 fi
 
-# Check if files exist and are executable
-if [ -x "${PIESS_DIR}/iss_tracker.py" ]; then
-    print_success "iss_tracker.py found and executable"
+# Check the Python packages and the project's own module load
+if sudo -u ${PIESS_USER} venv/bin/python3 -c "import flask, pigpio, gpiozero, iss_passes"; then
+    print_success "Python packages working"
 else
-    print_error "iss_tracker.py not found or not executable"
-fi
-
-if [ -x "${PIESS_DIR}/wifi_portal.py" ]; then
-    print_success "wifi_portal.py found and executable"
-else
-    print_error "wifi_portal.py not found or not executable"
-fi
-
-if [ -x "${PIESS_DIR}/boot_decider.sh" ]; then
-    print_success "boot_decider.sh found and executable"
-else
-    print_error "boot_decider.sh not found or not executable"
-fi
-
-# Verify templates directory
-if [ -d "${PIESS_DIR}/templates" ] && [ -f "${PIESS_DIR}/templates/logo.png" ]; then
-    print_success "Templates directory found with logo"
-else
-    print_warning "Templates directory or logo not found"
+    print_error "Python packages are not working"
 fi
 
 # Installation complete
@@ -297,6 +268,7 @@ echo ""
 echo -e "${BLUE}Repository Structure:${NC}"
 echo "  ${PIESS_DIR}/"
 echo "  ├── iss_tracker.py          - Main ISS tracking application"
+echo "  ├── iss_passes.py           - Pass and visibility calculations"
 echo "  ├── wifi_portal.py          - WiFi configuration portal"
 echo "  ├── boot_decider.sh         - Boot mode orchestrator"
 echo "  ├── hardware_test.py        - Hardware testing utility"
@@ -304,7 +276,7 @@ echo "  ├── check_passes.py         - ISS pass calculation debug tool"
 echo "  ├── conf/                   - Configuration files"
 echo "  │   ├── hostapd.conf        - WiFi AP configuration"
 echo "  │   ├── dnsmasq.conf        - DHCP configuration"
-echo "  │   └── sudoers_config.sh   - Sudo configuration script"
+echo "  │   └── sudoers_config.sh   - Sudo permission rules"
 echo "  ├── services/               - Systemd service files"
 echo "  │   ├── boot_decider.service"
 echo "  │   ├── iss_tracker.service"
@@ -319,26 +291,26 @@ echo "      ├── PieSS_Full_Documentation.md"
 echo "      └── PieSS_Full_Documentation.pdf"
 echo ""
 echo -e "${BLUE}Next steps:${NC}"
-echo "1. Reboot the Raspberry Pi: ${YELLOW}sudo reboot${NC}"
+echo -e "1. Reboot the Raspberry Pi: ${YELLOW}sudo reboot${NC}"
 echo "2. On first boot:"
 echo "   - With WiFi: System will auto-detect location and start tracking ISS"
 echo "   - Without WiFi: Connect to '${AP_SSID}' (password: ${AP_PASSWORD})"
 echo "                   Then browse to http://192.168.4.1:8080"
 echo ""
 echo -e "${BLUE}Hardware Test:${NC}"
-echo "   ${YELLOW}cd ${PIESS_DIR}${NC}"
-echo "   ${YELLOW}source venv/bin/activate${NC}"
-echo "   ${YELLOW}sudo systemctl stop iss_tracker${NC}"
-echo "   ${YELLOW}python3 hardware_test.py${NC}"
+echo -e "   ${YELLOW}cd ${PIESS_DIR}${NC}"
+echo -e "   ${YELLOW}source venv/bin/activate${NC}"
+echo -e "   ${YELLOW}sudo systemctl stop iss_tracker${NC}"
+echo -e "   ${YELLOW}python3 hardware_test.py${NC}"
 echo ""
 echo -e "${BLUE}Check Status:${NC}"
-echo "   ${YELLOW}sudo journalctl -u iss_tracker -f${NC}"
-echo "   ${YELLOW}systemctl status boot_decider${NC}"
+echo -e "   ${YELLOW}sudo journalctl -u iss_tracker -f${NC}"
+echo -e "   ${YELLOW}systemctl status boot_decider${NC}"
 echo ""
 echo -e "${BLUE}Debug ISS Passes:${NC}"
-echo "   ${YELLOW}cd ${PIESS_DIR}${NC}"
-echo "   ${YELLOW}source venv/bin/activate${NC}"
-echo "   ${YELLOW}python3 check_passes.py${NC}"
+echo -e "   ${YELLOW}cd ${PIESS_DIR}${NC}"
+echo -e "   ${YELLOW}source venv/bin/activate${NC}"
+echo -e "   ${YELLOW}python3 check_passes.py${NC}"
 echo ""
 echo -e "${BLUE}GPIO Pin Assignments:${NC}"
 echo "   Servo:        GPIO 16 (Pin 36)"
@@ -360,7 +332,6 @@ Date: $(date)
 User: ${PIESS_USER}
 Directory: ${PIESS_DIR}
 AP SSID: ${AP_SSID}
-AP Password: ${AP_PASSWORD}
 Installation completed successfully.
 
 Repository structure follows:

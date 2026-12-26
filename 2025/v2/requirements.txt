@@ -3,7 +3,7 @@
 # This file lists all Python packages required for PieSS to function.
 # 
 # Installation:
-#   - Automated: This file is automatically created by piess_installer.sh
+#   - Automated: piess_installer.sh installs everything in this file
 #   - Manual: Run "pip install -r requirements.txt" from your virtual environment
 #
 # Usage:

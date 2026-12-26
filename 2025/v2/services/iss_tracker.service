@@ -1,7 +1,8 @@
+# Started by boot_decider.service - do not enable this one directly
 [Unit]
 Description=ISS Tracker
-After=network-online.target pigpiod.service
-Wants=network-online.target
+After=pigpiod.service
+Requires=pigpiod.service
 
 [Service]
 Type=simple

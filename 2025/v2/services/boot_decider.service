@@ -1,11 +1,11 @@
 [Unit]
 Description=PieSS Boot Mode Decider
-After=network.target NetworkManager.service
+After=network.target NetworkManager.service pigpiod.service
 Wants=NetworkManager.service
 
 [Service]
 Type=oneshot
-ExecStart=/home/piess/PieSS/2025/v2/boot_decider.sh
+ExecStart=/bin/bash /home/piess/PieSS/2025/v2/boot_decider.sh
 RemainAfterExit=yes
 
 [Install]

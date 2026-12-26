@@ -1,305 +1,302 @@
 #!/usr/bin/env python3
 """
 WiFi Configuration Portal for PieSS
-Handles network scanning and connection with proper AP mode management
+Handles network scanning and connection with proper AP mode management.
+
+Status LEDs while the portal is running:
+  - Red 30-minute LED blinking (0.5s on/off): setup mode, waiting for the user
+  - Direction LEDs circling N -> E -> S -> W: scanning or connecting
 """
 
 import os
+import re
+import signal
 import subprocess
+import sys
+import threading
 import time
-from datetime import datetime, timedelta
-from flask import Flask, render_template, request, jsonify, send_file
+from datetime import datetime
+
+from flask import Flask, jsonify, render_template, request, send_file
 
 APP_HOST = "0.0.0.0"
 APP_PORT = 8080
 WIFI_IFACE = "wlan0"
-LOGO_PATH = "/home/piess/PieSS/2025/v2/templates/logo.png"
+AP_ADDRESS = "192.168.4.1/24"
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+LOGO_PATH = os.path.join(BASE_DIR, "templates", "logo.png")
+
+RED_LED_PIN = 22
+DIRECTION_LED_PINS = [5, 6, 13, 12]  # North, East, South, West
 
 app = Flask(__name__, template_folder="templates")
 
-# Cache for scan results
-scan_cache = {
-    'networks': [],
-    'timestamp': None,
-    'scanning': False
-}
+# Scanning and connecting both take the access point down, so only one of them
+# may run at a time.
+radio_lock = threading.Lock()
+
+scan_cache = {"networks": [], "timestamp": None}
+last_result = None  # (ok, message) from the most recent connection attempt
 
 
-def run_cmd(cmd, timeout=30, check_sudo=False):
+# ----------------------------
+# STATUS LEDS
+# ----------------------------
+
+class StatusLeds(threading.Thread):
+    """Shows the portal state. LED trouble never stops the portal working."""
+
+    def __init__(self):
+        super().__init__(daemon=True)
+        self.mode = "waiting"  # waiting, busy or off
+        self.red = None
+        self.directions = []
+
+    def connect(self):
+        os.environ.setdefault("GPIOZERO_PIN_FACTORY", "pigpio")
+        from gpiozero import LED
+        self.red = LED(RED_LED_PIN)
+        self.directions = [LED(pin) for pin in DIRECTION_LED_PINS]
+
+    def all_off(self):
+        for led in [self.red, *self.directions]:
+            if led is not None:
+                led.off()
+
+    def run(self):
+        try:
+            self.connect()
+            step = 0
+            while True:
+                mode = self.mode
+                self.red.value = mode == "waiting" and step % 8 < 4
+                for i, led in enumerate(self.directions):
+                    led.value = mode == "busy" and step % 4 == i
+                step += 1
+                time.sleep(0.125)
+        except Exception as exc:
+            print(f"[wifi_portal] Status LEDs unavailable: {exc}")
+
+
+leds = StatusLeds()
+
+
+# ----------------------------
+# NETWORK HELPERS
+# ----------------------------
+
+def run_cmd(cmd, timeout=30):
+    """Run a command with sudo and return (returncode, stdout, stderr).
+
+    Every command used here must be allowed in conf/sudoers_config.sh.
     """
-    Run a command and return (returncode, stdout, stderr)
-    If check_sudo=True, prepends 'sudo' to the command
-    """
-    if check_sudo:
-        cmd = ["sudo"] + cmd
-    
     try:
-        result = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            timeout=timeout
-        )
+        result = subprocess.run(["sudo", "-n"] + cmd, capture_output=True,
+                                text=True, timeout=timeout)
         return result.returncode, result.stdout.strip(), result.stderr.strip()
     except subprocess.TimeoutExpired:
         return 1, "", "Command timed out"
-    except Exception as e:
-        return 1, "", str(e)
+    except OSError as exc:
+        return 1, "", str(exc)
+
+
+def split_nmcli(line):
+    """Split 'nmcli -t' output, which writes a literal ':' as '\\:'."""
+    return [re.sub(r"\\(.)", r"\1", part)
+            for part in re.split(r"(?<!\\):", line)]
 
 
 def stop_ap_mode():
-    """Temporarily stop AP mode to allow WiFi scanning"""
-    print("[wifi_portal] Stopping AP mode for scan...")
-    run_cmd(["systemctl", "stop", "hostapd"], check_sudo=True)
-    run_cmd(["systemctl", "stop", "dnsmasq"], check_sudo=True)
+    """Take the access point down so wlan0 can scan or connect."""
+    print("[wifi_portal] Stopping AP mode...")
+    run_cmd(["systemctl", "stop", "hostapd"])
+    run_cmd(["systemctl", "stop", "dnsmasq"])
+    run_cmd(["ip", "addr", "del", AP_ADDRESS, "dev", WIFI_IFACE])
     time.sleep(2)
 
 
 def start_ap_mode():
-    """Restart AP mode"""
+    """Bring the access point back up."""
     print("[wifi_portal] Restarting AP mode...")
-    
-    # Make sure wlan0 still has the right IP
-    run_cmd(["ip", "addr", "add", "192.168.4.1/24", "dev", "wlan0"], check_sudo=True)
-    
-    run_cmd(["systemctl", "start", "dnsmasq"], check_sudo=True)
+    run_cmd(["ip", "addr", "add", AP_ADDRESS, "dev", WIFI_IFACE])
+    run_cmd(["systemctl", "start", "dnsmasq"])
     time.sleep(1)
-    run_cmd(["systemctl", "start", "hostapd"], check_sudo=True)
+    run_cmd(["systemctl", "start", "hostapd"])
     time.sleep(3)
     print("[wifi_portal] AP mode restarted")
 
 
-def scan_networks_background():
-    """
-    Scan for WiFi networks in background. Updates the cache.
-    This is designed to be called and return immediately, doing work in background.
-    """
-    global scan_cache
-    
-    if scan_cache['scanning']:
-        print("[wifi_portal] Scan already in progress, skipping")
-        return
-    
-    scan_cache['scanning'] = True
-    
-    # Stop AP mode temporarily
-    stop_ap_mode()
-    
+def list_networks():
+    """Scan and return nearby networks, strongest first. AP must be down."""
+    run_cmd(["nmcli", "dev", "wifi", "rescan"], timeout=20)
+    time.sleep(3)
+    rc, out, err = run_cmd(["nmcli", "-t", "-f", "IN-USE,SSID,SIGNAL,SECURITY",
+                            "dev", "wifi", "list"])
+    if rc != 0:
+        raise RuntimeError(err or out or "nmcli failed")
+
+    best = {}
+    for line in out.splitlines():
+        parts = split_nmcli(line)
+        if len(parts) < 4 or not parts[1]:
+            continue  # Skip hidden networks; they can be typed in by hand
+        in_use, ssid, signal_text, security = parts[:4]
+        strength = int(signal_text) if signal_text.isdigit() else 0
+        if ssid not in best or strength > best[ssid]["signal"]:
+            best[ssid] = {"ssid": ssid, "signal": strength,
+                          "security": security or "Open",
+                          "in_use": in_use.strip() == "*"}
+    return sorted(best.values(), key=lambda n: (-n["signal"], n["ssid"].lower()))
+
+
+def saved_connections():
+    """Return the ids of all saved NetworkManager connections."""
+    rc, out, _ = run_cmd(["nmcli", "-t", "-f", "UUID", "connection", "show"])
+    return set(out.split()) if rc == 0 else None
+
+
+def is_connected():
+    rc, out, _ = run_cmd(["nmcli", "-t", "-f", "DEVICE,STATE", "dev", "status"])
+    return rc == 0 and [WIFI_IFACE, "connected"] in [
+        split_nmcli(line)[:2] for line in out.splitlines()]
+
+
+def scan_job():
+    """Background scan. The caller must hold radio_lock; released here."""
+    leds.mode = "busy"
     try:
-        # Request fresh scan
-        print("[wifi_portal] Running nmcli scan...")
-        run_cmd(["nmcli", "dev", "wifi", "rescan"], timeout=20, check_sudo=True)
-        time.sleep(3)
-        
-        # Get network list
-        rc, out, err = run_cmd([
-            "nmcli", "-t", "-f", "IN-USE,SSID,SIGNAL,SECURITY", 
-            "dev", "wifi", "list"
-        ], check_sudo=True)
-        
-        if rc != 0:
-            print(f"[wifi_portal] Scan failed: {err or out}")
-            scan_cache['networks'] = []
-        else:
-            networks = []
-            seen_ssids = set()
-            
-            for line in out.splitlines():
-                parts = line.split(":")
-                if len(parts) < 4:
-                    continue
-                
-                in_use = parts[0].strip() == "*"
-                ssid = parts[1].strip()
-                signal = parts[2].strip()
-                security = parts[3].strip()
-                
-                # Skip empty SSIDs and duplicates
-                if not ssid or ssid in seen_ssids:
-                    continue
-                
-                seen_ssids.add(ssid)
-                
-                try:
-                    signal_int = int(signal) if signal.isdigit() else 0
-                except:
-                    signal_int = 0
-                
-                networks.append({
-                    "ssid": ssid,
-                    "signal": signal_int,
-                    "security": security if security else "Open",
-                    "in_use": in_use
-                })
-            
-            # Sort by signal strength
-            networks.sort(key=lambda n: (-n["signal"], n["ssid"].lower()))
-            scan_cache['networks'] = networks
-            scan_cache['timestamp'] = datetime.now()
-            print(f"[wifi_portal] Scan complete, found {len(networks)} networks")
-        
-    except Exception as e:
-        print(f"[wifi_portal] Scan error: {e}")
-        scan_cache['networks'] = []
+        stop_ap_mode()
+        try:
+            scan_cache["networks"] = list_networks()
+            scan_cache["timestamp"] = datetime.now()
+            print(f"[wifi_portal] Found {len(scan_cache['networks'])} networks")
+        finally:
+            start_ap_mode()
+    except Exception as exc:
+        print(f"[wifi_portal] Scan error: {exc}")
     finally:
-        # Always restart AP mode after scan
-        start_ap_mode()
-        scan_cache['scanning'] = False
+        leds.mode = "waiting"
+        radio_lock.release()
 
 
-def stop_ap_led_indicator():
-    """Stop the AP mode LED indicator by killing the background process"""
+def connect_job(ssid, password):
+    """Background connection. The caller must hold radio_lock; released here."""
+    global last_result
+    leds.mode = "busy"
+    time.sleep(1)  # Let the "Connecting" page reach the phone first
+    ok, message = False, "Unexpected error"
     try:
-        with open('/tmp/piess_ap_led.pid', 'r') as f:
-            pid = int(f.read().strip())
-        run_cmd(["kill", str(pid)], check_sudo=True)
-        run_cmd(["rm", "-f", "/tmp/piess_ap_led.pid"], check_sudo=True)
-        print("[wifi_portal] Stopped AP mode LED indicator")
-    except:
-        pass  # PID file might not exist
+        stop_ap_mode()
+        before = saved_connections()
+        visible = {n["ssid"] for n in list_networks()}
+
+        cmd = ["nmcli", "dev", "wifi", "connect", ssid, "ifname", WIFI_IFACE]
+        if password:
+            cmd += ["password", password]
+        if ssid not in visible:
+            cmd += ["hidden", "yes"]
+        print(f"[wifi_portal] Connecting to '{ssid}'...")
+        rc, out, err = run_cmd(cmd, timeout=60)
+        time.sleep(2)
+        ok = rc == 0 and is_connected()
+        message = (f"Connected to {ssid}." if ok else
+                   f"Could not connect to {ssid}: {err or out or 'unknown error'}")
+
+        if not ok and before is not None:
+            # Don't leave a profile with a wrong password behind
+            for uuid in (saved_connections() or set()) - before:
+                run_cmd(["nmcli", "connection", "delete", uuid])
+    except Exception as exc:
+        message = f"Could not connect to {ssid}: {exc}"
+
+    print(f"[wifi_portal] {message}")
+    last_result = (ok, message)
+    try:
+        if ok:
+            leds.mode = "off"
+            # Same path as a normal boot: sees the network, stops this portal
+            # and starts the ISS tracker.
+            rc, out, err = run_cmd(["systemctl", "--no-block", "restart",
+                                    "boot_decider.service"])
+            if rc != 0:
+                print(f"[wifi_portal] Could not start the tracker, "
+                      f"please reboot: {err or out}")
+        else:
+            start_ap_mode()
+            leds.mode = "waiting"
+    finally:
+        radio_lock.release()
 
 
-def connect_to_network(ssid, password):
-    """
-    Connect to a WiFi network and shut down AP mode if successful.
-    Returns (success: bool, message: str)
-    """
-    if not ssid:
-        return False, "SSID is required"
-    
-    # Stop AP mode before attempting connection
-    stop_ap_mode()
-    
-    # Build connection command
-    cmd = ["nmcli", "dev", "wifi", "connect", ssid, "ifname", WIFI_IFACE]
-    if password:
-        cmd.extend(["password", password])
-    
-    print(f"[wifi_portal] Attempting to connect to '{ssid}'...")
-    rc, out, err = run_cmd(cmd, timeout=45, check_sudo=True)
-    
-    # Give NetworkManager time to connect
-    time.sleep(5)
-    
-    # Check if actually connected
-    rc2, out2, _ = run_cmd([
-        "nmcli", "-t", "-f", "DEVICE,STATE", "dev", "status"
-    ], check_sudo=True)
-    
-    connected = False
-    for line in out2.splitlines():
-        if ":" in line:
-            dev, state = line.split(":", 1)
-            if dev == WIFI_IFACE and state == "connected":
-                connected = True
-                break
-    
-    if connected:
-        print(f"[wifi_portal] Successfully connected to '{ssid}'")
-        # Stop the AP mode LED indicator
-        stop_ap_led_indicator()
-        # Keep AP mode off - we're now a client
-        return True, f"Successfully connected to {ssid}"
-    else:
-        print(f"[wifi_portal] Failed to connect to '{ssid}': {err or out}")
-        # Restart AP since connection failed
-        start_ap_mode()
-        error_msg = err or out or "Connection failed"
-        return False, f"Failed to connect: {error_msg}"
-
+# ----------------------------
+# WEB PAGES
+# ----------------------------
 
 @app.route("/")
 def index():
-    """Main portal page - shows cached scan results if available"""
-    global scan_cache
-    
-    networks = scan_cache.get('networks', [])
-    scan_time = scan_cache.get('timestamp')
-    
-    scan_error = None
-    if scan_time:
-        age = (datetime.now() - scan_time).total_seconds()
-        if age > 300:  # Older than 5 minutes
-            scan_error = f"Scan results are {int(age/60)} minutes old. Press Refresh for current networks."
-    
-    return render_template(
-        "wifi_portal.html",
-        networks=networks,
-        scan_error=scan_error
-    )
+    """Main portal page - shows cached scan results if available."""
+    notice = None
+    if last_result and not last_result[0]:
+        notice = last_result[1]
+    elif scan_cache["timestamp"]:
+        age = (datetime.now() - scan_cache["timestamp"]).total_seconds()
+        if age > 300:
+            notice = (f"Scan results are {int(age / 60)} minutes old. "
+                      "Press Refresh for current networks.")
+    return render_template("wifi_portal.html",
+                           networks=scan_cache["networks"], scan_error=notice)
 
 
 @app.route("/scan")
 def scan():
-    """Trigger a background scan and return current cached results"""
-    global scan_cache
-    
-    # Trigger scan in background (doesn't block)
-    import threading
-    scan_thread = threading.Thread(target=scan_networks_background)
-    scan_thread.daemon = True
-    scan_thread.start()
-    
-    # Return immediately with message
-    return jsonify({
-        "ok": True,
-        "scanning": True,
-        "message": "Scan started. AP will restart. Please reconnect and reload the page in 10 seconds."
-    })
+    """Start a background scan."""
+    if not radio_lock.acquire(blocking=False):
+        return jsonify({"ok": False, "message": "PieSS is already busy. "
+                        "Please wait 15 seconds and reload this page."})
+    threading.Thread(target=scan_job, daemon=True).start()
+    return jsonify({"ok": True})
 
 
 @app.route("/results")
 def results():
-    """Get current scan results from cache"""
-    global scan_cache
-    return jsonify({
-        "ok": True,
-        "networks": scan_cache.get('networks', []),
-        "scanning": scan_cache.get('scanning', False),
-        "timestamp": scan_cache.get('timestamp').isoformat() if scan_cache.get('timestamp') else None
-    })
+    """Current scan results as JSON."""
+    stamp = scan_cache["timestamp"]
+    return jsonify({"ok": True, "networks": scan_cache["networks"],
+                    "scanning": radio_lock.locked(),
+                    "timestamp": stamp.isoformat() if stamp else None})
 
 
 @app.route("/connect", methods=["POST"])
 def connect():
-    """Handle connection request"""
-    ssid = request.form.get("ssid", "").strip()
-    password = request.form.get("password", "").strip()
-    
-    success, message = connect_to_network(ssid, password)
-    
-    # Get current network status
-    rc, out, _ = run_cmd([
-        "nmcli", "-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "dev", "status"
-    ], check_sudo=True)
-    
-    status = out if rc == 0 else "Unable to retrieve status"
-    
-    return render_template(
-        "wifi_result.html",
-        ok=success,
-        message=message,
-        status=status
-    )
+    """Start connecting. The page is sent first because the AP then drops."""
+    ssid = request.form.get("ssid", "")
+    password = request.form.get("password", "")
+    if not ssid.strip():
+        return render_template("wifi_result.html", state="failed",
+                               message="Please enter a Wi-Fi name.")
+    if not radio_lock.acquire(blocking=False):
+        return render_template("wifi_result.html", state="failed",
+                               message="PieSS is busy. Please try again in 15 seconds.")
+    threading.Thread(target=connect_job, args=(ssid, password),
+                     daemon=True).start()
+    return render_template("wifi_result.html", state="connecting", ssid=ssid)
 
 
 @app.route("/logo.png")
 def logo():
-    """Serve the logo image"""
+    """Serve the logo image."""
     if os.path.exists(LOGO_PATH):
         return send_file(LOGO_PATH, mimetype="image/png")
     return "Logo not found", 404
 
 
 if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    leds.start()
     print(f"[wifi_portal] Starting on {APP_HOST}:{APP_PORT}")
-    
-    # Only do initial scan if AP services are already running
-    # (This prevents stopping AP during boot)
-    rc, _, _ = run_cmd(["systemctl", "is-active", "hostapd"])
-    if rc == 0:
-        print("[wifi_portal] AP already running, skipping initial scan")
-        print("[wifi_portal] Users can press 'Refresh' button to scan")
-    
-    print("[wifi_portal] Ready to accept connections")
-    app.run(host=APP_HOST, port=APP_PORT, debug=False)
+    try:
+        app.run(host=APP_HOST, port=APP_PORT, debug=False)
+    finally:
+        leds.mode = "off"
+        time.sleep(0.3)
+        leds.all_off()

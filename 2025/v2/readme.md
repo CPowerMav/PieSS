@@ -19,7 +19,7 @@ PieSS is a fully autonomous ISS tracking device that:
 ### Automatic ISS Tracking
 - Downloads and caches Two-Line Element (TLE) orbital data
 - Calculates visible passes based on location, time of day, and elevation
-- Filters for night-time passes only (between sunset and sunrise)
+- Only alerts for passes you can really see: dark sky, and the ISS lit by the sun
 - Minimum 15 degrees elevation for optimal viewing
 
 ### Visual Alerts
@@ -27,7 +27,7 @@ PieSS is a fully autonomous ISS tracking device that:
 - **10-5 minutes**: Yellow LED with progressively faster blinking (3s -> 2s -> 1s)
 - **5-0 minutes**: Green LED with progressively faster blinking (2s -> 1s -> 0.5s)
 - **During pass**: Directional LEDs (N/E/S/W) track the ISS across the sky
-- **Flag raising**: Servo motor raises flag at pass start, lowers after completion
+- **Flag raising**: Servo motor raises flag 1 minute before the pass, lowers after completion
 
 ### LED Status Indicators
 - **AP Mode (no internet)**: Red 30-minute alert LED blinks (0.5s on/off) - indicates WiFi setup needed
@@ -47,7 +47,7 @@ PieSS is a fully autonomous ISS tracking device that:
 ## Hardware Requirements
 
 ### Core Components
-- Raspberry Pi 3 Model B (or newer)
+- Raspberry Pi 3 Model B or Pi 4 (pigpio does not support the Pi 5)
 - MicroSD card (8GB minimum)
 - 5V power supply
 
@@ -143,12 +143,12 @@ If PieSS cannot connect to a known WiFi network:
 4. Open browser to http://192.168.4.1:8080
 5. Click "Refresh list" to scan networks
    - **Circular LED animation** (Green North -> Red East -> Yellow South -> Red West) indicates scanning in progress
-   - Wait 10 seconds for scan to complete
+   - Wait 15 seconds for scan to complete
    - Reconnect to PieSS-Setup if needed
    - Reload page to see network list
 6. Select network and enter password
-7. PieSS connects and LED indicator stops
-8. System resumes ISS tracking
+7. PieSS connects and starts ISS tracking (LEDs and flag run a self-test)
+   - If it fails, PieSS-Setup comes back and the setup page shows the reason
 
 ### Hardware Test
 To verify all connections:
@@ -172,6 +172,7 @@ python3 check_passes.py
 ```
 PieSS/2025/v2/
 +-- iss_tracker.py              # Main ISS tracking application
++-- iss_passes.py               # Pass and visibility calculations
 +-- wifi_portal.py              # WiFi configuration web server
 +-- boot_decider.sh             # Boot mode decision script
 +-- hardware_test.py            # Hardware connection test utility
@@ -182,7 +183,7 @@ PieSS/2025/v2/
 +-- conf/
 |   +-- hostapd.conf            # WiFi AP configuration
 |   +-- dnsmasq.conf            # DHCP server configuration
-|   +-- sudoers_config.sh       # Sudo permissions helper
+|   +-- sudoers_config.sh       # Sudo permission rules
 +-- services/
 |   +-- boot_decider.service    # Boot orchestrator service
 |   +-- iss_tracker.service     # ISS tracker daemon
@@ -210,14 +211,10 @@ PieSS uses several systemd services:
 ## Configuration
 
 ### Adjusting Alert Timings
-Edit `iss_tracker.py` and modify these constants:
-```python
-ALERT_30M = 1800  # 30 minutes (seconds)
-ALERT_10M = 600   # 10 minutes (seconds)
-ALERT_5M = 300    # 5 minutes (seconds)
-```
+Edit the `COUNTDOWN` table in `iss_tracker.py`. Each row sets when a step ends, which LED blinks and how fast.
 
 ### Adjusting Minimum Elevation
+Edit `iss_passes.py`:
 ```python
 MIN_ELEVATION = 15.0  # Minimum degrees above horizon
 ```
@@ -274,7 +271,7 @@ source venv/bin/activate
 python3 check_passes.py
 ```
 
-The ISS must pass during night-time (between sunset and sunrise) to be considered visible. During winter months at higher latitudes, there may be extended periods with no visible passes.
+A pass only counts when your sky is dark and the ISS is in sunlight, which is usually within a few hours of sunset or sunrise. In the middle of the night the ISS is in the Earth's shadow. It is normal to have several days in a row with no visible passes.
 
 ## LED Behavior Reference
 

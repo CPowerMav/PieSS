@@ -4,7 +4,11 @@ PieSS Hardware Test Script
 Tests all LEDs and servo in sequence to verify connections
 """
 
+import os
 import time
+
+os.environ.setdefault("GPIOZERO_PIN_FACTORY", "pigpio")
+
 import pigpio
 from gpiozero import LED
 
@@ -13,9 +17,9 @@ SERVO_PIN = 16
 SERVO_UP = 530
 SERVO_DOWN = 1530
 
-LED_10M_PIN = 22  # Red: 10-minute alert
-LED_5M_PIN = 27   # Yellow: 5-minute alert
-LED_1M_PIN = 17   # Green: 1-minute alert
+LED_30M_PIN = 22  # Red: 30-minute alert
+LED_10M_PIN = 27   # Yellow: 10-minute alert
+LED_5M_PIN = 17   # Green: 5-minute alert
 
 LED_N_PIN = 5     # North direction
 LED_E_PIN = 6     # East direction
@@ -43,9 +47,9 @@ def main():
     led_w = LED(LED_W_PIN)
     led_s = LED(LED_S_PIN)
     led_e = LED(LED_E_PIN)
+    led_30m = LED(LED_30M_PIN)
     led_10m = LED(LED_10M_PIN)
     led_5m = LED(LED_5M_PIN)
-    led_1m = LED(LED_1M_PIN)
     
     # Test sequence
     test_items = [
@@ -53,9 +57,9 @@ def main():
         ("West LED (GPIO 12)", led_w, None),
         ("South LED (GPIO 13)", led_s, None),
         ("East LED (GPIO 6)", led_e, None),
-        ("10-minute LED - Red (GPIO 22)", led_10m, None),
-        ("5-minute LED - Yellow (GPIO 27)", led_5m, None),
-        ("1-minute LED - Green (GPIO 17)", led_1m, None),
+        ("30-minute LED - Red (GPIO 22)", led_30m, None),
+        ("10-minute LED - Yellow (GPIO 27)", led_10m, None),
+        ("5-minute LED - Green (GPIO 17)", led_5m, None),
         ("Servo - Flag UP (GPIO 16)", None, SERVO_UP),
         ("Servo - Flag DOWN (GPIO 16)", None, SERVO_DOWN),
     ]
@@ -97,9 +101,9 @@ def main():
         led_w.off()
         led_s.off()
         led_e.off()
+        led_30m.off()
         led_10m.off()
         led_5m.off()
-        led_1m.off()
         
         # Release servo
         pi.set_servo_pulsewidth(SERVO_PIN, 0)

@@ -1,0 +1,14 @@
+[Unit]
+Description=Pigpio daemon (GPIO and servo control)
+After=network.target
+
+[Service]
+Type=forking
+# -l: accept connections from this Pi only
+# piess_installer.sh changes this path if pigpiod was built from source
+ExecStart=/usr/bin/pigpiod -l
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

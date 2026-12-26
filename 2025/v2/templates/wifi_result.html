@@ -18,16 +18,19 @@
 
   <img src="/logo.png" alt="PieSS">
 
-  <h2>Wi-Fi Connection Result</h2>
-
-  {% if ok %}
-    <div class="ok"><b>Success:</b> {{ message }}</div>
+  {% if state == "connecting" %}
+    <h2>Connecting to {{ ssid }}</h2>
+    <div class="ok">
+      <p>PieSS-Setup will now disappear. This can take up to a minute.</p>
+      <p><b>If it worked:</b> PieSS-Setup stays gone, and the LEDs and flag run a
+        short self-test when the ISS tracker starts.</p>
+      <p><b>If it did not:</b> PieSS-Setup comes back and the red LED blinks again.
+        Reconnect to it and reload the setup page to see why.</p>
+    </div>
   {% else %}
+    <h2>Wi-Fi Connection Result</h2>
     <div class="bad"><b>Failed:</b> {{ message }}</div>
   {% endif %}
-
-  <h3>Network status</h3>
-  <pre>{{ status }}</pre>
 
   <a href="/">Back</a>
 
