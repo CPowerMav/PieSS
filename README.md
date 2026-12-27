@@ -99,11 +99,10 @@ ssh piess@192.168.1.XXX
 
 # 3. Clone repository
 git clone https://github.com/CPowerMav/PieSS.git
-cd PieSS/2025/v2
+cd PieSS
 
 # 4. Run automated installer
-chmod +x piess_installer.sh
-sudo ./piess_installer.sh
+sudo bash piess_installer.sh
 
 # 5. Reboot when prompted
 sudo reboot
@@ -153,7 +152,7 @@ If PieSS cannot connect to a known WiFi network:
 ### Hardware Test
 To verify all connections:
 ```bash
-cd ~/PieSS/2025/v2
+cd ~/PieSS
 source venv/bin/activate
 sudo systemctl stop iss_tracker
 python3 hardware_test.py
@@ -162,7 +161,7 @@ python3 hardware_test.py
 ### Debug ISS Passes
 To see all calculated passes:
 ```bash
-cd ~/PieSS/2025/v2
+cd ~/PieSS
 source venv/bin/activate
 python3 check_passes.py
 ```
@@ -170,7 +169,7 @@ python3 check_passes.py
 ## Project Structure
 
 ```
-PieSS/2025/v2/
+PieSS/
 +-- iss_tracker.py              # Main ISS tracking application
 +-- iss_passes.py               # Pass and visibility calculations
 +-- wifi_portal.py              # WiFi configuration web server
@@ -193,9 +192,13 @@ PieSS/2025/v2/
 |   +-- wifi_portal.html        # WiFi configuration page
 |   +-- wifi_result.html        # Connection result page
 |   +-- logo.png                # PieSS logo
++-- assets/                     # Logo source file
+|   +-- stl/                    # 3D models and sliced files for the flag
+|   +-- orca/                   # Orca Slicer project for the flag
 +-- documentation/
     +-- PieSS_Full_Documentation.md
     +-- PieSS_Full_Documentation.pdf
+    +-- PieSS_PinBlockLayout.pdf
 ```
 
 ## System Services
@@ -249,7 +252,7 @@ systemctl status dnsmasq
 
 ### LEDs Not Working
 ```bash
-cd ~/PieSS/2025/v2
+cd ~/PieSS
 source venv/bin/activate
 sudo systemctl stop iss_tracker
 python3 hardware_test.py
@@ -266,7 +269,7 @@ systemctl status pigpiod
 ### No Visible Passes Found
 ```bash
 # Check what passes are being calculated
-cd ~/PieSS/2025/v2
+cd ~/PieSS
 source venv/bin/activate
 python3 check_passes.py
 ```

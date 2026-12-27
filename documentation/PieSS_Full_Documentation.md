@@ -2,7 +2,7 @@
 
 **Platform:** Raspberry Pi 3 Model B with Raspberry Pi OS Lite (Trixie)
 
-**Note:** This documentation covers the current PieSS implementation located in the `2025/v2` directory of the repository. All file paths in this document reference this location (`/home/piess/PieSS/2025/v2/`).
+**Location:** All file paths in this document assume PieSS is installed in `/home/piess/PieSS/`.
 
 ---
 
@@ -126,7 +126,7 @@ boot_decider.service (enabled, runs at every boot)
 ### File Structure
 
 ```
-/home/piess/PieSS/2025/v2/
+/home/piess/PieSS/
 +-- iss_tracker.py              # Main application: LEDs, servo and timing
 +-- iss_passes.py               # Pass and visibility calculations
 +-- wifi_portal.py              # WiFi configuration web server
@@ -149,7 +149,9 @@ boot_decider.service (enabled, runs at every boot)
 |   +-- wifi_portal.html        # Main configuration page
 |   +-- wifi_result.html        # Connection result page
 |   +-- logo.png                # PieSS logo
-+-- stl/                        # 3D print files for the flag
++-- assets/                     # Logo source file
+|   +-- stl/                    # 3D models and sliced files for the flag
+|   +-- orca/                   # Orca Slicer project for the flag
 +-- documentation/
 |   +-- PieSS_Full_Documentation.md
 |   +-- PieSS_Full_Documentation.pdf
@@ -294,8 +296,8 @@ PieSS includes an automated installation script that handles the entire setup pr
 cd ~
 git clone https://github.com/CPowerMav/PieSS.git
 
-# 2. Navigate to v2 directory
-cd PieSS/2025/v2
+# 2. Navigate to the PieSS folder
+cd PieSS
 
 # 3. Run the installer
 sudo bash piess_installer.sh
@@ -344,7 +346,6 @@ git fetch origin
 git reset --hard origin/master
 
 # 4. Install the updated services and sudo rules
-cd ~/PieSS/2025/v2
 sudo cp services/boot_decider.service services/iss_tracker.service services/wifi_portal.service /etc/systemd/system/
 sudo visudo -cf conf/sudoers_config.sh && sudo install -m 0440 -o root -g root conf/sudoers_config.sh /etc/sudoers.d/piess-sudoers
 sudo systemctl daemon-reload
@@ -402,7 +403,7 @@ sudo ldconfig
 ```bash
 cd ~
 git clone https://github.com/CPowerMav/PieSS.git
-cd PieSS/2025/v2
+cd PieSS
 ```
 
 #### 3. Create Virtual Environment
@@ -469,7 +470,7 @@ systemctl list-unit-files boot_decider.service iss_tracker.service wifi_portal.s
 sudo -l -U piess
 
 # Test the Python environment
-cd ~/PieSS/2025/v2
+cd ~/PieSS
 venv/bin/python3 -c "import flask, pigpio, gpiozero, iss_passes; print('OK')"
 ```
 
@@ -528,7 +529,7 @@ Wants=NetworkManager.service
 
 [Service]
 Type=oneshot
-ExecStart=/bin/bash /home/piess/PieSS/2025/v2/boot_decider.sh
+ExecStart=/bin/bash /home/piess/PieSS/boot_decider.sh
 RemainAfterExit=yes
 
 [Install]
@@ -629,8 +630,8 @@ Requires=pigpiod.service
 [Service]
 Type=simple
 User=piess
-WorkingDirectory=/home/piess/PieSS/2025/v2
-ExecStart=/home/piess/PieSS/2025/v2/venv/bin/python3 -u /home/piess/PieSS/2025/v2/iss_tracker.py
+WorkingDirectory=/home/piess/PieSS
+ExecStart=/home/piess/PieSS/venv/bin/python3 -u /home/piess/PieSS/iss_tracker.py
 Restart=always
 RestartSec=10
 
@@ -672,8 +673,8 @@ Wants=pigpiod.service
 [Service]
 Type=simple
 User=piess
-WorkingDirectory=/home/piess/PieSS/2025/v2
-ExecStart=/home/piess/PieSS/2025/v2/venv/bin/python3 -u /home/piess/PieSS/2025/v2/wifi_portal.py
+WorkingDirectory=/home/piess/PieSS
+ExecStart=/home/piess/PieSS/venv/bin/python3 -u /home/piess/PieSS/wifi_portal.py
 Restart=on-failure
 RestartSec=5
 StandardOutput=append:/var/log/piess-portal.log
@@ -1057,7 +1058,7 @@ The portal shows a page explaining what to look for, then:
 
 **Usage:**
 ```bash
-cd ~/PieSS/2025/v2
+cd ~/PieSS
 source venv/bin/activate
 sudo systemctl stop iss_tracker
 python3 hardware_test.py
@@ -1097,7 +1098,7 @@ Testing: Servo - Flag DOWN (GPIO 16)... OK
 
 **Usage:**
 ```bash
-cd ~/PieSS/2025/v2
+cd ~/PieSS
 source venv/bin/activate
 
 # Detect the location automatically
@@ -1293,7 +1294,7 @@ systemctl status pigpiod
 
 a) **Missing Python packages:**
 ```bash
-cd ~/PieSS/2025/v2
+cd ~/PieSS
 source venv/bin/activate
 pip install -r requirements.txt
 ```
@@ -1301,10 +1302,10 @@ pip install -r requirements.txt
 b) **Permission issues:**
 ```bash
 # Check file ownership
-ls -l ~/PieSS/2025/v2/iss_tracker.py
+ls -l ~/PieSS/iss_tracker.py
 
 # Fix ownership if needed
-sudo chown piess:piess ~/PieSS/2025/v2/*.py
+sudo chown piess:piess ~/PieSS/*.py
 ```
 
 c) **pigpiod not running:**
@@ -1353,7 +1354,7 @@ sudo nmcli dev wifi connect "YOUR_SSID" password "YOUR_PASSWORD"
 
 **Diagnosis:**
 ```bash
-cd ~/PieSS/2025/v2
+cd ~/PieSS
 source venv/bin/activate
 sudo systemctl stop iss_tracker
 python3 hardware_test.py
@@ -1397,7 +1398,7 @@ d) **LED or resistor failure:**
 **Diagnosis:**
 ```bash
 # Run hardware test
-cd ~/PieSS/2025/v2
+cd ~/PieSS
 source venv/bin/activate
 sudo systemctl stop iss_tracker
 python3 hardware_test.py
@@ -1501,7 +1502,7 @@ sudo ufw allow 8080/tcp
 **Diagnosis:**
 ```bash
 # Check pass calculations
-cd ~/PieSS/2025/v2
+cd ~/PieSS
 source venv/bin/activate
 python3 check_passes.py
 
@@ -1537,7 +1538,7 @@ sudo timedatectl set-timezone America/Toronto
 d) **TLE data stale:**
 ```bash
 # Remove cached TLE data
-cd ~/PieSS/2025/v2
+cd ~/PieSS
 rm stations.tle
 
 # Restart tracker to re-download
@@ -1578,7 +1579,7 @@ sudo journalctl -u iss_tracker > ~/iss_logs.txt
 #### LED Test Sequence
 
 ```bash
-cd ~/PieSS/2025/v2
+cd ~/PieSS
 source venv/bin/activate
 sudo systemctl stop iss_tracker
 python3 hardware_test.py
@@ -1718,8 +1719,8 @@ sudo cp /etc/dnsmasq.conf ~/piess_backup/
 sudo cp /etc/sudoers.d/piess-sudoers ~/piess_backup/
 
 # Backup application files
-cp ~/PieSS/2025/v2/*.py ~/piess_backup/
-cp ~/PieSS/2025/v2/*.sh ~/piess_backup/
+cp ~/PieSS/*.py ~/piess_backup/
+cp ~/PieSS/*.sh ~/piess_backup/
 sudo chown -R piess:piess ~/piess_backup
 chmod 700 ~/piess_backup
 
@@ -2195,4 +2196,4 @@ For issues, questions, or contributions:
 
 **Document End**
 
-*This documentation covers the PieSS implementation located in `/home/piess/PieSS/2025/v2/`. For updates and latest information, refer to the GitHub repository at https://github.com/CPowerMav/PieSS*
+*For updates and latest information, refer to the GitHub repository at https://github.com/CPowerMav/PieSS*

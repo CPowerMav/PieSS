@@ -8,8 +8,8 @@ Wants=pigpiod.service
 [Service]
 Type=simple
 User=piess
-WorkingDirectory=/home/piess/PieSS/2025/v2
-ExecStart=/home/piess/PieSS/2025/v2/venv/bin/python3 -u /home/piess/PieSS/2025/v2/wifi_portal.py
+WorkingDirectory=/home/piess/PieSS
+ExecStart=/home/piess/PieSS/venv/bin/python3 -u /home/piess/PieSS/wifi_portal.py
 Restart=on-failure
 RestartSec=5
 StandardOutput=append:/var/log/piess-portal.log

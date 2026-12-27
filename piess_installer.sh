@@ -17,7 +17,7 @@ NC='\033[0m' # No Color
 
 # Configuration
 PIESS_USER="piess"
-PIESS_DIR="/home/${PIESS_USER}/PieSS/2025/v2"
+PIESS_DIR="/home/${PIESS_USER}/PieSS"
 AP_SSID="PieSS-Setup"
 AP_PASSWORD="christmas"
 PIGPIO_VERSION="v79"

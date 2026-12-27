@@ -5,7 +5,7 @@ Wants=NetworkManager.service
 
 [Service]
 Type=oneshot
-ExecStart=/bin/bash /home/piess/PieSS/2025/v2/boot_decider.sh
+ExecStart=/bin/bash /home/piess/PieSS/boot_decider.sh
 RemainAfterExit=yes
 
 [Install]
