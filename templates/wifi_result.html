@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>PieSS Wi-Fi Setup</title>
   <style>
-    body { font-family: system-ui, sans-serif; margin: 24px; max-width: 680px; }
+    body { font-family: system-ui, sans-serif; font-size: 18px; margin: 16px; max-width: 680px; }
     img { height: 64px; width: auto; }
     .box { padding: 14px; border: 1px solid #ddd; border-radius: 10px; }
     pre { background: #f6f6f6; padding: 12px; border-radius: 10px; overflow-x: auto; }
@@ -25,8 +25,23 @@
       <p><b>If it worked:</b> PieSS-Setup stays gone, and the LEDs and flag run a
         short self-test when the ISS tracker starts.</p>
       <p><b>If it did not:</b> PieSS-Setup comes back and the red LED blinks again.
-        Reconnect to it and reload the setup page to see why.</p>
+        Join it again and this page will show you why.</p>
     </div>
+    <script>
+      // If PieSS-Setup comes back, the connection failed: show the reason
+      async function waitForPieSS() {
+        try {
+          const r = await fetch("/results", { cache: "no-store", signal: AbortSignal.timeout(3000) });
+          const j = await r.json();
+          if (j.jobs_done !== {{ jobs_done }} && !j.scanning) {
+            location.replace("/");
+            return;
+          }
+        } catch (err) { /* PieSS-Setup is off */ }
+        setTimeout(waitForPieSS, 2000);
+      }
+      waitForPieSS();
+    </script>
   {% else %}
     <h2>Wi-Fi Connection Result</h2>
     <div class="bad"><b>Failed:</b> {{ message }}</div>

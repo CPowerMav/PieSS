@@ -94,7 +94,8 @@ boot_decider.service starts
     +---> [Network found] -> Start iss_tracker.service
     |                        +-> ISS Tracker Mode
     |
-    +---> [No network] -> Configure wlan0 (192.168.4.1)
+    +---> [No network] -> List nearby WiFi networks
+                       -> Configure wlan0 (192.168.4.1)
                        -> Start dnsmasq.service
                        -> Start hostapd.service
                        -> Start wifi_portal.service
@@ -156,6 +157,7 @@ boot_decider.service (enabled, runs at every boot)
 |   +-- PieSS_Full_Documentation.md
 |   +-- PieSS_Full_Documentation.pdf
 |   +-- PieSS_PinBlockLayout.pdf
+|   +-- PieSS_Quick_Start_Guide.pdf  # Printable WiFi setup guide
 +-- stations.tle                # Cached ISS orbital data (auto-generated)
 +-- last_location.json          # Last detected location (auto-generated)
 +-- de421.bsp                   # Sun ephemeris data (auto-downloaded)
@@ -577,6 +579,13 @@ else
     log "No network - starting WiFi configuration portal"
     systemctl stop iss_tracker 2>/dev/null || true
     nmcli radio wifi on
+
+    # List nearby networks now, while the radio is free. The portal shows this
+    # list straight away, so most users never need to scan.
+    sleep 3
+    timeout 30 nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY dev wifi list \
+        ifname wlan0 --rescan yes > /run/piess-networks || true
+    log "Found $(wc -l < /run/piess-networks) access points nearby"
 
     # wlan0 needs its address before dnsmasq and hostapd start
     ip link set wlan0 down 2>/dev/null || true
@@ -1018,15 +1027,17 @@ TLE_REFRESH_HOURS = 12    # Orbital data refresh interval
 - Red 30-minute LED blinking (0.5s on, 0.5s off): waiting for the user
 - Direction LEDs circling North, East, South, West: scanning or connecting
 
-#### Scanning
+#### Network List
 
-The Pi has one WiFi radio, so the PieSS-Setup network turns off during a scan. The portal:
+boot_decider saves a list of nearby networks in `/run/piess-networks` just before the access point starts. The setup page shows this list straight away.
+
+"Refresh list" makes a new scan. The Pi has one WiFi radio, so PieSS-Setup turns off for about 20 seconds while the portal:
 1. Stops hostapd and dnsmasq
-2. Scans with `nmcli`
+2. Scans with `nmcli` until no new networks appear
 3. Saves the network list, strongest first
 4. Starts the access point again
 
-This takes about 15 seconds. The phone may need to be reconnected to PieSS-Setup afterwards.
+The setup page updates by itself when the phone is back on PieSS-Setup.
 
 #### Connecting
 
@@ -1129,7 +1140,7 @@ The times and passes above show the format only.
 
 **Network Name:** PieSS-Setup
 
-**Password:** christmas
+**Password:** `christmas` (all lowercase)
 
 **IP Address:** 192.168.4.1
 
@@ -1141,6 +1152,8 @@ The times and passes above show the format only.
 
 #### For Users (Connecting to PieSS)
 
+A printable version of these steps is in `documentation/PieSS_Quick_Start_Guide.pdf`.
+
 1. **Power on PieSS**
    - Wait until the red LED blinks steadily, once per second
    - This takes about 1 minute, or 2 minutes if PieSS has been connected to another WiFi network before
@@ -1148,25 +1161,21 @@ The times and passes above show the format only.
 2. **Connect to the PieSS-Setup network**
    - Open WiFi settings on your phone or computer
    - Choose "PieSS-Setup"
-   - Password: christmas
+   - Password: `christmas` (all lowercase, case sensitive)
    - If the phone warns that there is no internet, choose to stay connected
 
 3. **Open the setup page**
    - Open a browser and go to http://192.168.4.1:8080
 
-4. **Scan for networks**
-   - Tap "Refresh list"
-   - The direction LEDs circle and PieSS-Setup turns off for about 15 seconds
-   - Reconnect to PieSS-Setup if needed, then reload the page
-
-5. **Select and connect**
-   - Choose your WiFi network, or type its name if it is hidden
+4. **Select and connect**
+   - Choose your WiFi network under "Nearby networks"
    - Enter the password
    - Tap "Connect"
+   - If the network is missing, tap "Refresh list" and wait about 20 seconds, or type its name
 
-6. **Check the result** (up to 1 minute)
+5. **Check the result** (up to 1 minute)
    - **Connected:** PieSS-Setup stays off, then the LEDs and flag run a self-test
-   - **Failed:** PieSS-Setup comes back and the red LED blinks again. Reconnect and reload the setup page to see the reason.
+   - **Failed:** PieSS-Setup comes back and the red LED blinks again. Join it again and the setup page shows the reason.
 
 #### Network Transition Flow
 
@@ -1174,16 +1183,10 @@ The times and passes above show the format only.
 User connects to PieSS-Setup
     |
     v
-Opens 192.168.4.1:8080 and taps "Refresh list"
+Opens 192.168.4.1:8080 (nearby networks are already listed)
     |
     v
-[PieSS-Setup turns off, LEDs circle, portal scans]
-    |
-    v
-[PieSS-Setup turns back on, red LED blinks]
-    |
-    v
-User reloads the page, selects a network and enters the password
+Selects a network and enters the password
     |
     v
 [PieSS-Setup turns off, LEDs circle, portal connects]

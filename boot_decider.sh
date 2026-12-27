@@ -37,6 +37,13 @@ else
     systemctl stop iss_tracker 2>/dev/null || true
     nmcli radio wifi on
 
+    # List nearby networks now, while the radio is free. The portal shows this
+    # list straight away, so most users never need to scan.
+    sleep 3
+    timeout 30 nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY dev wifi list \
+        ifname wlan0 --rescan yes > /run/piess-networks || true
+    log "Found $(wc -l < /run/piess-networks) access points nearby"
+
     # wlan0 needs its address before dnsmasq and hostapd start
     ip link set wlan0 down 2>/dev/null || true
     ip addr flush dev wlan0 2>/dev/null || true

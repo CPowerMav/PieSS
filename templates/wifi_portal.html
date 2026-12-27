@@ -5,13 +5,17 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>PieSS Wi-Fi Setup</title>
   <style>
-    body { font-family: system-ui, sans-serif; margin: 24px; max-width: 680px; }
+    * { box-sizing: border-box; }
+    body { font-family: system-ui, sans-serif; font-size: 18px; margin: 16px; max-width: 680px; }
     header { display: flex; align-items: center; gap: 16px; margin-bottom: 18px; }
     img { height: 64px; width: auto; }
     .box { padding: 14px; border: 1px solid #ddd; border-radius: 10px; }
     label { display: block; margin-top: 12px; font-weight: 600; }
-    input, select { width: 100%; padding: 10px; margin-top: 6px; border-radius: 8px; border: 1px solid #ccc; }
-    button { margin-top: 16px; padding: 12px 14px; border: none; border-radius: 10px; cursor: pointer; }
+    input, select { width: 100%; padding: 12px; margin-top: 6px; font-size: 18px; border-radius: 8px; border: 1px solid #888; }
+    .show { font-weight: 400; }
+    .show input { width: 22px; height: 22px; margin: 0 8px 0 0; vertical-align: middle; }
+    button { width: 100%; margin-top: 16px; padding: 14px; font-size: 18px; border: 1px solid #888; border-radius: 10px; cursor: pointer; }
+    .main { background: #1b5e20; color: #fff; font-weight: 700; border: none; }
     .muted { color: #666; font-size: 0.95em; }
     .warn { background: #fff3cd; border: 1px solid #ffe69c; padding: 10px; border-radius: 10px; margin-top: 12px; }
     .info { background: #d1ecf1; border: 1px solid #bee5eb; padding: 10px; border-radius: 10px; margin-top: 12px; }
@@ -21,14 +25,14 @@
   <header>
     <img src="/logo.png" alt="PieSS">
     <div>
-      <h2 style="margin:0;">Connect PieSS to Wi-Fi</h2>
+      <h2 style="margin:0;">Connect PieSS to Wi&#8209;Fi</h2>
       <div class="muted">Select your network and enter the password.</div>
     </div>
   </header>
 
   <div class="box">
     <p class="muted" style="margin-top:0;">
-      Press "Refresh list" to scan for nearby networks. The WiFi will restart - please wait 15 seconds, reconnect, and reload this page.
+      Choose your Wi-Fi, type its password and press Connect. If your Wi-Fi is not in the list, press Refresh list.
     </p>
 
     <div id="status-message"></div>
@@ -50,18 +54,20 @@
             </option>
           {% endfor %}
         {% else %}
-          <option value="">— No networks scanned yet —</option>
+          <option value="">— No networks found. Press Refresh list —</option>
         {% endif %}
       </select>
 
       <label for="ssid">Wi-Fi name (SSID)</label>
-      <input id="ssid" name="ssid" placeholder="e.g., MyHomeWiFi" required>
+      <input id="ssid" name="ssid" placeholder="Filled in when you choose above" autocapitalize="none" autocorrect="off" spellcheck="false" required>
 
       <label for="password">Wi-Fi password</label>
-      <input id="password" name="password" type="password" placeholder="Enter password (leave empty for open networks)">
+      <input id="password" name="password" type="password" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="Capitals matter">
 
+      <label class="show"><input type="checkbox" id="show_password">Show password</label>
+
+      <button type="submit" class="main">Connect</button>
       <button type="button" onclick="refreshScan()">Refresh list</button>
-      <button type="submit">Connect</button>
     </form>
   </div>
 
@@ -72,47 +78,47 @@
       document.getElementById("ssid").value = ssid;
     });
 
+    document.getElementById("show_password").addEventListener("change", (e) => {
+      document.getElementById("password").type = e.target.checked ? "text" : "password";
+    });
+
+    // Number of finished scans and connection attempts when this page loaded
+    const jobsDone = {{ jobs_done }};
+
     async function refreshScan() {
       const statusDiv = document.getElementById("status-message");
-      
-      statusDiv.innerHTML = `
-        <div class="info">
-          <b>⏳ Starting scan...</b><br>
-          The WiFi access point will restart. Please:<br>
-          1. Wait 15 seconds<br>
-          2. Reconnect to "PieSS-Setup"<br>
-          3. Reload this page to see results
-        </div>
-      `;
-
       try {
-        const r = await fetch("/scan");
+        const r = await fetch("/scan", { cache: "no-store" });
         const j = await r.json();
-        
-        if (j.ok) {
-          statusDiv.innerHTML = `
-            <div class="info">
-              <b>✓ Scan started!</b><br>
-              Please wait 15 seconds, reconnect to PieSS-Setup, then reload this page.
-            </div>
-          `;
-        } else {
-          statusDiv.innerHTML = `
-            <div class="warn">
-              <b>Scan failed:</b> ${j.message || 'Unknown error'}
-            </div>
-          `;
+        if (!j.ok) {
+          statusDiv.innerHTML = '<div class="warn"></div>';
+          statusDiv.firstChild.textContent = j.message;
+          return;
         }
       } catch (err) {
-        // This is expected - the connection drops during scan
-        statusDiv.innerHTML = `
-          <div class="info">
-            <b>✓ Scan in progress!</b><br>
-            Connection dropped (this is normal).<br>
-            Please reconnect to PieSS-Setup and reload this page in 15 seconds.
-          </div>
-        `;
+        // The connection can drop before the answer arrives. That is normal.
       }
+      statusDiv.innerHTML = `
+        <div class="info">
+          <b>Looking for Wi-Fi networks...</b><br>
+          PieSS-Setup turns off for about 20 seconds. If your phone leaves it, join PieSS-Setup again.<br>
+          This page updates by itself.
+        </div>
+      `;
+      waitForPieSS();
+    }
+
+    // Keep asking until PieSS is back and finished, then show the new list
+    async function waitForPieSS() {
+      try {
+        const r = await fetch("/results", { cache: "no-store", signal: AbortSignal.timeout(3000) });
+        const j = await r.json();
+        if (j.jobs_done !== jobsDone && !j.scanning) {
+          location.replace("/");
+          return;
+        }
+      } catch (err) { /* PieSS-Setup is still off */ }
+      setTimeout(waitForPieSS, 2000);
     }
   </script>
 </body>

@@ -24,6 +24,7 @@ APP_PORT = 8080
 WIFI_IFACE = "wlan0"
 AP_ADDRESS = "192.168.4.1/24"
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+BOOT_SCAN_FILE = "/run/piess-networks"  # Written by boot_decider.sh
 LOGO_PATH = os.path.join(BASE_DIR, "templates", "logo.png")
 
 RED_LED_PIN = 22
@@ -36,6 +37,8 @@ app = Flask(__name__, template_folder="templates")
 radio_lock = threading.Lock()
 
 scan_cache = {"networks": [], "timestamp": None}
+jobs_done = 0       # Counts finished scans and connection attempts
+scan_failed = False
 last_result = None  # (ok, message) from the most recent connection attempt
 
 
@@ -127,14 +130,44 @@ def start_ap_mode():
 
 
 def list_networks():
-    """Scan and return nearby networks, strongest first. AP must be down."""
-    run_cmd(["nmcli", "dev", "wifi", "rescan"], timeout=20)
-    time.sleep(3)
-    rc, out, err = run_cmd(["nmcli", "-t", "-f", "IN-USE,SSID,SIGNAL,SECURITY",
-                            "dev", "wifi", "list"])
-    if rc != 0:
-        raise RuntimeError(err or out or "nmcli failed")
+    """Scan and return nearby networks, strongest first. AP must be down.
 
+    A scan fills in over several seconds, so keep looking until no new
+    networks have appeared for a while.
+    """
+    networks = []
+    unchanged = 0
+    for _ in range(10):
+        run_cmd(["nmcli", "dev", "wifi", "rescan"], timeout=20)
+        time.sleep(2)
+        rc, out, err = run_cmd(["nmcli", "-t", "-f",
+                                "IN-USE,SSID,SIGNAL,SECURITY",
+                                "dev", "wifi", "list"])
+        if rc != 0:
+            raise RuntimeError(err or out or "nmcli failed")
+        latest = parse_networks(out)
+        unchanged = unchanged + 1 if len(latest) <= len(networks) else 0
+        if len(latest) >= len(networks):
+            networks = latest
+        if networks and unchanged >= 3:
+            break
+    return networks
+
+
+def load_boot_scan():
+    """Use the network list saved just before the access point started."""
+    try:
+        with open(BOOT_SCAN_FILE, encoding="utf-8", errors="replace") as f:
+            scan_cache["networks"] = parse_networks(f.read())
+        scan_cache["timestamp"] = datetime.now()
+        print(f"[wifi_portal] {len(scan_cache['networks'])} networks "
+              "found before setup mode started")
+    except OSError as exc:
+        print(f"[wifi_portal] No saved network list ({exc})")
+
+
+def parse_networks(out):
+    """Turn 'nmcli -t' network lines into a list, strongest first."""
     best = {}
     for line in out.splitlines():
         parts = split_nmcli(line)
@@ -163,12 +196,15 @@ def is_connected():
 
 def scan_job():
     """Background scan. The caller must hold radio_lock; released here."""
+    global jobs_done, scan_failed
+    scan_failed = True
     leds.mode = "busy"
     try:
         stop_ap_mode()
         try:
             scan_cache["networks"] = list_networks()
             scan_cache["timestamp"] = datetime.now()
+            scan_failed = False
             print(f"[wifi_portal] Found {len(scan_cache['networks'])} networks")
         finally:
             start_ap_mode()
@@ -176,12 +212,13 @@ def scan_job():
         print(f"[wifi_portal] Scan error: {exc}")
     finally:
         leds.mode = "waiting"
+        jobs_done += 1
         radio_lock.release()
 
 
 def connect_job(ssid, password):
     """Background connection. The caller must hold radio_lock; released here."""
-    global last_result
+    global last_result, jobs_done
     leds.mode = "busy"
     time.sleep(1)  # Let the "Connecting" page reach the phone first
     ok, message = False, "Unexpected error"
@@ -199,8 +236,11 @@ def connect_job(ssid, password):
         rc, out, err = run_cmd(cmd, timeout=60)
         time.sleep(2)
         ok = rc == 0 and is_connected()
+        reason = err or out or "unknown error"
+        if "secrets" in reason.lower() or "security" in reason.lower():
+            reason = "the password is probably wrong. Please try again."
         message = (f"Connected to {ssid}." if ok else
-                   f"Could not connect to {ssid}: {err or out or 'unknown error'}")
+                   f"Could not connect to {ssid}: {reason}")
 
         if not ok and before is not None:
             # Don't leave a profile with a wrong password behind
@@ -225,6 +265,7 @@ def connect_job(ssid, password):
             start_ap_mode()
             leds.mode = "waiting"
     finally:
+        jobs_done += 1
         radio_lock.release()
 
 
@@ -232,19 +273,29 @@ def connect_job(ssid, password):
 # WEB PAGES
 # ----------------------------
 
+@app.after_request
+def no_browser_cache(response):
+    """Phones must never show an old copy of the setup page."""
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
 @app.route("/")
 def index():
     """Main portal page - shows cached scan results if available."""
     notice = None
     if last_result and not last_result[0]:
         notice = last_result[1]
+    elif scan_failed:
+        notice = "The scan did not work. Please press Refresh list again."
     elif scan_cache["timestamp"]:
         age = (datetime.now() - scan_cache["timestamp"]).total_seconds()
-        if age > 300:
+        if age > 1800:
             notice = (f"Scan results are {int(age / 60)} minutes old. "
                       "Press Refresh for current networks.")
     return render_template("wifi_portal.html",
-                           networks=scan_cache["networks"], scan_error=notice)
+                           networks=scan_cache["networks"], scan_error=notice,
+                           jobs_done=jobs_done)
 
 
 @app.route("/scan")
@@ -262,7 +313,7 @@ def results():
     """Current scan results as JSON."""
     stamp = scan_cache["timestamp"]
     return jsonify({"ok": True, "networks": scan_cache["networks"],
-                    "scanning": radio_lock.locked(),
+                    "scanning": radio_lock.locked(), "jobs_done": jobs_done,
                     "timestamp": stamp.isoformat() if stamp else None})
 
 
@@ -279,7 +330,8 @@ def connect():
                                message="PieSS is busy. Please try again in 15 seconds.")
     threading.Thread(target=connect_job, args=(ssid, password),
                      daemon=True).start()
-    return render_template("wifi_result.html", state="connecting", ssid=ssid)
+    return render_template("wifi_result.html", state="connecting", ssid=ssid,
+                           jobs_done=jobs_done)
 
 
 @app.route("/logo.png")
@@ -292,6 +344,7 @@ def logo():
 
 if __name__ == "__main__":
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    load_boot_scan()
     leds.start()
     print(f"[wifi_portal] Starting on {APP_HOST}:{APP_PORT}")
     try:

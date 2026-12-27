@@ -118,7 +118,7 @@ For manual installation, follow the detailed step-by-step instructions in `docum
 - **With WiFi configured**: System auto-detects location and starts tracking ISS
 - **Without WiFi**: 
   - Red 30-minute alert LED blinks (indicates AP mode)
-  - Connect to "PieSS-Setup" (password: christmas)
+  - Connect to "PieSS-Setup" (password: `christmas`, all lowercase)
   - Navigate to http://192.168.4.1:8080
   - Select WiFi network and enter password
   - PieSS connects and begins ISS tracking
@@ -135,18 +135,17 @@ Once configured, PieSS operates completely autonomously:
 6. Shows directional LEDs to indicate where to look
 
 ### WiFi Configuration Mode
+For a printable, step-by-step version, see the [Quick Start Guide](documentation/PieSS_Quick_Start_Guide.pdf).
+
 If PieSS cannot connect to a known WiFi network:
 1. **Red 30-minute alert LED blinks** (indicates AP mode - needs configuration)
 2. Creates access point "PieSS-Setup"
-3. Connect with password: `christmas`
+3. Connect with password: `christmas` (all lowercase)
 4. Open browser to http://192.168.4.1:8080
-5. Click "Refresh list" to scan networks
-   - **Circular LED animation** (Green North -> Red East -> Yellow South -> Red West) indicates scanning in progress
-   - Wait 15 seconds for scan to complete
-   - Reconnect to PieSS-Setup if needed
-   - Reload page to see network list
-6. Select network and enter password
-7. PieSS connects and starts ISS tracking (LEDs and flag run a self-test)
+5. Choose your network, enter its password and tap "Connect"
+   - **Circular LED animation** (Green North -> Red East -> Yellow South -> Red West) shows that PieSS is busy
+   - If your network is missing, tap "Refresh list" and wait about 20 seconds
+6. PieSS connects and starts ISS tracking (LEDs and flag run a self-test)
    - If it fails, PieSS-Setup comes back and the setup page shows the reason
 
 ### Hardware Test
@@ -199,6 +198,7 @@ PieSS/
     +-- PieSS_Full_Documentation.md
     +-- PieSS_Full_Documentation.pdf
     +-- PieSS_PinBlockLayout.pdf
+    +-- PieSS_Quick_Start_Guide.pdf
 ```
 
 ## System Services
